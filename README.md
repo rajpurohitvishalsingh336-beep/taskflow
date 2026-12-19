@@ -97,7 +97,7 @@ taskflow/
 ## 7. Installation Instructions
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/rajpurohitvishalsingh336-beep/taskflow.git
 cd taskflow
 npm run install:all
 ```

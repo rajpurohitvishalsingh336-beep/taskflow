@@ -13,7 +13,6 @@ const userSchema = new mongoose.Schema(
     email: {
       type: String,
       required: [true, 'Email is required'],
-      unique: true,
       lowercase: true,
       trim: true,
       match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please provide a valid email address'],
@@ -35,6 +34,8 @@ const userSchema = new mongoose.Schema(
     },
   }
 );
+
+userSchema.index({ email: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
 
 userSchema.statics.hashPassword = async function hashPassword(plainPassword) {
   const salt = await bcrypt.genSalt(12);

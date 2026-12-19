@@ -7,7 +7,6 @@ const taskSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: [true, 'Task must belong to a user'],
-      index: true,
     },
     title: {
       type: String,
@@ -50,6 +49,12 @@ const taskSchema = new mongoose.Schema(
     dueDate: {
       type: Date,
       default: null,
+      validate: {
+        validator(value) {
+          return value === null || value === undefined || (value instanceof Date && !Number.isNaN(value.getTime()));
+        },
+        message: 'Due date must be a valid calendar date or null',
+      },
     },
     completedAt: {
       type: Date,
@@ -67,7 +72,12 @@ const taskSchema = new mongoose.Schema(
   }
 );
 
-taskSchema.index({ user: 1, status: 1, priority: 1, dueDate: 1 });
+// Query-aligned compound indexes starting with user (no redundant standalone user index)
+taskSchema.index({ user: 1, status: 1, dueDate: 1 });
+taskSchema.index({ user: 1, createdAt: -1 });
+taskSchema.index({ user: 1, priority: 1 });
+taskSchema.index({ user: 1, updatedAt: -1 });
+taskSchema.index({ title: 'text', description: 'text', category: 'text' });
 
 taskSchema.pre('save', function syncCompletedAt(next) {
   if (this.isModified('status')) {
@@ -76,6 +86,21 @@ taskSchema.pre('save', function syncCompletedAt(next) {
     } else if (this.status !== 'Completed') {
       this.completedAt = null;
     }
+  }
+  next();
+});
+
+taskSchema.pre('findOneAndUpdate', function syncCompletedAtOnUpdate(next) {
+  const update = this.getUpdate() || {};
+  const nextStatus = update.status ?? update.$set?.status;
+  if (nextStatus !== undefined) {
+    if (!update.$set) update.$set = {};
+    if (nextStatus === 'Completed') {
+      update.$set.completedAt = update.$set.completedAt || new Date();
+    } else {
+      update.$set.completedAt = null;
+    }
+    this.setUpdate(update);
   }
   next();
 });

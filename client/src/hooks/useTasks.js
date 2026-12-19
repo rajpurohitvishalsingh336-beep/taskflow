@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createTask as createTaskApi,
   deleteTask as deleteTaskApi,
@@ -31,11 +31,20 @@ export function useTasks(initialFilters = {}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const abortControllerRef = useRef(null);
+  const requestSeqRef = useRef(0);
+
   const loadTasks = useCallback(
     async (overrideFilters) => {
       const activeFilters = overrideFilters || filters;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      const seq = ++requestSeqRef.current;
       setLoading(true);
       setError('');
+
       try {
         const params = {
           search: activeFilters.search,
@@ -45,13 +54,22 @@ export function useTasks(initialFilters = {}) {
           order: activeFilters.order,
           ...(activeFilters.overdue ? { overdue: 'true' } : {}),
         };
-        const data = await fetchTasks(params);
+        const data = await fetchTasks(params, { signal: controller.signal });
+        if (seq !== requestSeqRef.current) return;
+
         setTasks(data.tasks || []);
         setStats(data.stats || DEFAULT_STATS);
       } catch (err) {
+        if (controller.signal.aborted || err.name === 'CanceledError' || seq !== requestSeqRef.current) {
+          return;
+        }
+        setTasks([]);
+        setStats(DEFAULT_STATS);
         setError(err.message || 'Failed to load tasks.');
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [filters]
@@ -59,6 +77,9 @@ export function useTasks(initialFilters = {}) {
 
   useEffect(() => {
     loadTasks();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadTasks]);
 
   const addTask = useCallback(

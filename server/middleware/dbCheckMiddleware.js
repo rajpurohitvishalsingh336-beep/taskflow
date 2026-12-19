@@ -5,7 +5,7 @@ export function requireDatabase(_req, _res, next) {
   if (!isDatabaseConnected()) {
     return next(
       new AppError(
-        'Database connection unavailable. Please verify MongoDB is running.',
+        'Service temporarily unavailable. Please try again later.',
         503,
         'DB_UNAVAILABLE'
       )

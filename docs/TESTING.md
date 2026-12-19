@@ -5,29 +5,29 @@
 Executed via `npm --prefix server test` (`node --test tests/*.test.js`):
 
 - **Test Files**:
-  - `server/tests/api.test.js`: Validator unit tests, JWT sign/verify, ObjectId validation, regex escaping, `/api/health` and `503 DB_UNAVAILABLE` behavior when MongoDB is disconnected, and structured `404 NOT_FOUND` responses.
-  - `server/tests/workflows.test.js`: Full Express controller/middleware/route integration tests using an in-memory Mongoose model stub (because Docker Engine / local `mongod` was offline during the automated run).
-- **Verified Results (9/9 passing, 0 failed, 0 skipped)**:
-  1. `validateRegisterInput` validation & normalization
-  2. `validateLoginInput` email & password enforcement
-  3. `validateTaskInput` create & partial update rules
-  4. `isValidObjectId`, `escapeRegex`, and JWT `signToken` / `verifyToken`
-  5. `/api/health` (`503`) and `/api/*` (`503 DB_UNAVAILABLE`) when MongoDB is disconnected
-  6. Unknown API route `404 NOT_FOUND`
-  7. Auth workflow: register (`201`, no `passwordHash` leaked), duplicate email (`409`), wrong password (`401`), valid login (`200`), and `/api/auth/me` (`200`)
-  8. Security & ownership isolation: missing token (`401`), malformed JWT (`401`), invalid ObjectId (`400`), cross-user `GET` / `PUT` / `DELETE` (`403 FORBIDDEN`)
-  9. Task CRUD, search filter, overdue/total stats calculation, `completedAt` lifecycle, and post-delete `404`
+  - [api.test.js](file:///C:/Users/rpvis/.gemini/antigravity/scratch/taskflow/server/tests/api.test.js): Validator edge cases (`body: null`, arrays, unknown fields, `2026-02-30` rollover, consecutive-dot emails), Mongoose `validateSync()` & `toJSON()` checks, 24-hex ObjectId checks, deterministic `503 DB_UNAVAILABLE` test, `400 INVALID_JSON`, `413 PAYLOAD_TOO_LARGE`, and query-safe `404 NOT_FOUND`.
+  - [workflows.test.js](file:///C:/Users/rpvis/.gemini/antigravity/scratch/taskflow/server/tests/workflows.test.js): End-to-end Express controller/middleware/route integration suite using an in-memory Mongoose model stub (because Docker Engine / local `mongod` was offline during the automated run).
+- **Verified Results (10/10 passing, 0 failed, 0 skipped, `3098.94ms`)**:
+  1. `Validators: validateRegisterInput rejects invalid fields, non-objects, and bad emails`
+  2. `Validators: validateLoginInput and validateProfileUpdateInput enforce strict rules`
+  3. `Validators: validateTaskInput checks unknown fields, strict ISO dates, and partial category`
+  4. `Mongoose Models: schema validation and passwordHash stripping work without DB`
+  5. `Utils: isValidObjectId enforces 24-hex strings, escapeRegex, and JWT sign/verify`
+  6. `API Error Handling: deterministic 503 DB_UNAVAILABLE when MongoDB is disconnected`
+  7. `API Error Handling: malformed JSON (400), oversized payload (413), and clean 404 without query echo`
+  8. `Auth workflow: register, mixed-case duplicate rejection, login, and profile password change`
+  9. `Security workflow: expired/deleted-user JWT, malformed auth headers, and cross-user isolation`
+  10. `Task CRUD, filters, completedAt transitions, and edge-case error handling`
 
 ---
 
-## 2. Frontend Production Build Verification
+## 2. Frontend Production Build & UI Verification
 
-Executed via `npm --prefix client run build` (`vite build`):
-- Transformed `1673` modules cleanly.
-- Output:
-  - `dist/index.html` (`0.47 kB`)
-  - `dist/assets/index-CmtyjYFF.css` (`25.65 kB`, Tailwind CSS v3.4.17)
-  - `dist/assets/index-B_Jma0U4.js` (`320.14 kB`)
+- **Production Build (`npm --prefix client run build`)**:
+  - Transformed `1673` modules cleanly in `2.71s`.
+  - `dist/index.html` (`0.47 kB`), `dist/assets/index-CmtyjYFF.css` (`25.65 kB`), `dist/assets/index-eAavuO87.js` (`321.11 kB`).
+- **Browser UI Verification (`http://127.0.0.1:4173`)**:
+  - Verified Landing (`/`), Login (`/login`), Register (`/register`), and 404 (`/nonexistent-route`) routes render with Tailwind CSS styling and zero console/page errors.
 
 ---
 

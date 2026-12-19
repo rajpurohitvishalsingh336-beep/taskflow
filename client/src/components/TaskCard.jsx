@@ -3,9 +3,8 @@ import { Calendar, Eye, Folder, Pencil, Trash2 } from 'lucide-react';
 import { OverdueBadge, PriorityBadge, StatusBadge } from './Badge';
 import { formatDate, isTaskOverdue } from '../utils/dateUtils';
 
-export default function TaskCard({ task, onStatusChange, onDeleteClick, updatingId }) {
+export default function TaskCard({ task, onStatusChange, onDeleteClick, isUpdating = false }) {
   const overdue = isTaskOverdue(task);
-  const isUpdating = updatingId === task._id;
 
   return (
     <div

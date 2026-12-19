@@ -47,8 +47,10 @@ export function AuthProvider({ children }) {
       localStorage.setItem(USER_KEY, JSON.stringify(data.user));
       setUser(data.user);
       return data.user;
-    } catch {
-      logout();
+    } catch (err) {
+      if (err?.status === 401) {
+        logout();
+      }
       return null;
     } finally {
       setLoading(false);
@@ -68,8 +70,18 @@ export function AuthProvider({ children }) {
       setToken(null);
       setUser(null);
     };
+    const handleStorage = (event) => {
+      if (event.key === TOKEN_KEY && !event.newValue) {
+        setToken(null);
+        setUser(null);
+      }
+    };
     window.addEventListener('taskflow:unauthorized', handleUnauthorized);
-    return () => window.removeEventListener('taskflow:unauthorized', handleUnauthorized);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('taskflow:unauthorized', handleUnauthorized);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   const login = useCallback(

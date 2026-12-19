@@ -2,6 +2,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Task from '../models/Task.js';
 import { createApp } from '../app.js';
@@ -12,7 +13,6 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_jwt_secret_for_taskflow
 
 const app = createApp();
 
-// Helper in-memory store for deterministic controller + middleware + route verification when mongod is offline
 function createInMemoryWorkflowSuite() {
   const userIdA = new mongoose.Types.ObjectId();
   const userIdB = new mongoose.Types.ObjectId();
@@ -34,8 +34,12 @@ function createInMemoryWorkflowSuite() {
       email,
       passwordHash,
       createdAt: new Date('2026-12-01T10:00:00Z'),
-      comparePassword: (plain) => User.schema.methods.comparePassword.call({ passwordHash }, plain),
-      toJSON: () => ({ _id: id, name, email, createdAt: '2026-12-01T10:00:00.000Z' }),
+      comparePassword: function comparePassword(plain) {
+        return User.schema.methods.comparePassword.call({ passwordHash: this.passwordHash }, plain);
+      },
+      toJSON: function toJSON() {
+        return { _id: this._id, name: this.name, email: this.email, createdAt: '2026-12-01T10:00:00.000Z' };
+      },
       save: async function save() {
         users.set(this.email, this);
         return this;
@@ -73,11 +77,11 @@ function createInMemoryWorkflowSuite() {
         _id: taskId1,
         user: userIdA,
         title: 'Build Express API',
-        description: 'Implement auth and task endpoints',
+        description: 'Implement auth and task endpoints [v1]',
         category: 'Development',
         priority: 'High',
         status: 'In Progress',
-        dueDate: new Date('2026-12-10T00:00:00Z'), // overdue relative to 2026-12-19
+        dueDate: new Date('2026-12-10T00:00:00Z'),
         completedAt: null,
         createdAt: new Date('2026-12-05T10:00:00Z'),
         updatedAt: new Date('2026-12-05T10:00:00Z'),
@@ -155,6 +159,7 @@ function createInMemoryWorkflowSuite() {
       const matched = [...tasks.values()].filter((t) => {
         if (filter.user && t.user.toString() !== filter.user.toString()) return false;
         if (filter.priority && t.priority !== filter.priority) return false;
+        if (filter.category && t.category !== filter.category) return false;
         if (filter.status) {
           if (typeof filter.status === 'string' && t.status !== filter.status) return false;
           if (filter.status.$ne && t.status === filter.status.$ne) return false;
@@ -190,10 +195,18 @@ function createInMemoryWorkflowSuite() {
     }
   });
 
-  test('Auth workflow: register new user, reject duplicate email, login, and fetch /me', async () => {
+  test('Auth workflow: register, mixed-case duplicate rejection, login, and profile password change', async () => {
+    const badReg = await request(app).post('/api/auth/register').send({
+      name: 'X',
+      email: 'bad-email',
+      password: '123',
+    });
+    assert.equal(badReg.status, 400);
+    assert.equal(users.has('bad-email'), false);
+
     const regRes = await request(app).post('/api/auth/register').send({
       name: 'Sam Rivera',
-      email: 'sam@example.com',
+      email: 'Sam@Example.COM',
       password: 'Password@123',
     });
     assert.equal(regRes.status, 201);
@@ -203,7 +216,7 @@ function createInMemoryWorkflowSuite() {
 
     const dupRes = await request(app).post('/api/auth/register').send({
       name: 'Sam Duplicate',
-      email: 'sam@example.com',
+      email: 'SAM@example.com',
       password: 'Password@123',
     });
     assert.equal(dupRes.status, 409);
@@ -219,23 +232,65 @@ function createInMemoryWorkflowSuite() {
       password: 'Password@123',
     });
     assert.equal(loginRes.status, 200);
-    assert.ok(loginRes.body.token);
+    const token = loginRes.body.token;
 
-    const meRes = await request(app)
-      .get('/api/auth/me')
-      .set('Authorization', `Bearer ${loginRes.body.token}`);
+    const meRes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
     assert.equal(meRes.status, 200);
-    assert.equal(meRes.body.user.email, 'sam@example.com');
+    assert.equal(meRes.body.user.passwordHash, undefined);
+
+    // Profile password change edge cases
+    const missingCurr = await request(app)
+      .put('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ newPassword: 'NewPassword@456' });
+    assert.equal(missingCurr.status, 400);
+
+    const wrongCurr = await request(app)
+      .put('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ currentPassword: 'WrongPassword', newPassword: 'NewPassword@456' });
+    assert.equal(wrongCurr.status, 401);
+
+    const validChange = await request(app)
+      .put('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        name: 'Sam Updated',
+        currentPassword: 'Password@123',
+        newPassword: 'NewPassword@456',
+      });
+    assert.equal(validChange.status, 200);
+    assert.equal(validChange.body.user.name, 'Sam Updated');
+    assert.equal(validChange.body.user.passwordHash, undefined);
+
+    const oldPassLogin = await request(app).post('/api/auth/login').send({
+      email: 'sam@example.com',
+      password: 'Password@123',
+    });
+    assert.equal(oldPassLogin.status, 401);
+
+    const newPassLogin = await request(app).post('/api/auth/login').send({
+      email: 'sam@example.com',
+      password: 'NewPassword@456',
+    });
+    assert.equal(newPassLogin.status, 200);
   });
 
-  test('Security workflow: reject missing, malformed, and cross-user task access', async () => {
+  test('Security workflow: expired/deleted-user JWT, malformed auth headers, and cross-user isolation', async () => {
     const noAuth = await request(app).get('/api/tasks');
     assert.equal(noAuth.status, 401);
 
-    const badToken = await request(app)
-      .get('/api/tasks')
-      .set('Authorization', 'Bearer invalid.jwt.token');
-    assert.equal(badToken.status, 401);
+    const nonBearer = await request(app).get('/api/tasks').set('Authorization', 'Basic abc123');
+    assert.equal(nonBearer.status, 401);
+
+    const expiredToken = jwt.sign({ id: userIdA.toString() }, process.env.JWT_SECRET, { expiresIn: '-1s' });
+    const expiredRes = await request(app).get('/api/tasks').set('Authorization', `Bearer ${expiredToken}`);
+    assert.equal(expiredRes.status, 401);
+    assert.equal(expiredRes.body.error.code, 'TOKEN_EXPIRED');
+
+    const deletedUserToken = signToken(new mongoose.Types.ObjectId().toString());
+    const deletedUserRes = await request(app).get('/api/tasks').set('Authorization', `Bearer ${deletedUserToken}`);
+    assert.equal(deletedUserRes.status, 401);
 
     const tokenA = signToken(userIdA.toString());
 
@@ -244,27 +299,20 @@ function createInMemoryWorkflowSuite() {
       .set('Authorization', `Bearer ${tokenA}`);
     assert.equal(invalidId.status, 400);
 
-    // User A tries to read User B's task -> 403 Forbidden
-    const forbiddenRead = await request(app)
-      .get(`/api/tasks/${taskId2}`)
-      .set('Authorization', `Bearer ${tokenA}`);
+    const forbiddenRead = await request(app).get(`/api/tasks/${taskId2}`).set('Authorization', `Bearer ${tokenA}`);
     assert.equal(forbiddenRead.status, 403);
 
-    // User A tries to update User B's task -> 403 Forbidden
     const forbiddenUpdate = await request(app)
       .put(`/api/tasks/${taskId2}`)
       .set('Authorization', `Bearer ${tokenA}`)
       .send({ status: 'Completed' });
     assert.equal(forbiddenUpdate.status, 403);
 
-    // User A tries to delete User B's task -> 403 Forbidden
-    const forbiddenDelete = await request(app)
-      .delete(`/api/tasks/${taskId2}`)
-      .set('Authorization', `Bearer ${tokenA}`);
+    const forbiddenDelete = await request(app).delete(`/api/tasks/${taskId2}`).set('Authorization', `Bearer ${tokenA}`);
     assert.equal(forbiddenDelete.status, 403);
   });
 
-  test('Task CRUD, search/filter, and dashboard stats workflow', async () => {
+  test('Task CRUD, filters, completedAt transitions, and edge-case error handling', async () => {
     const tokenA = signToken(userIdA.toString());
 
     const createRes = await request(app)
@@ -281,32 +329,67 @@ function createInMemoryWorkflowSuite() {
     assert.equal(createRes.status, 201);
     const createdId = createRes.body.task._id;
 
-    const listRes = await request(app)
-      .get('/api/tasks?search=Postman')
+    // Search with regex metacharacters + category + overdue + invalid filter
+    const regexSearch = await request(app)
+      .get('/api/tasks?search=' + encodeURIComponent('[v1]'))
       .set('Authorization', `Bearer ${tokenA}`);
-    assert.equal(listRes.status, 200);
-    assert.equal(listRes.body.tasks.length, 1);
-    assert.equal(listRes.body.tasks[0].title, 'Write Postman verification docs');
-    assert.equal(listRes.body.stats.total, 2);
-    assert.equal(listRes.body.stats.overdue, 1);
+    assert.equal(regexSearch.status, 200);
+    assert.equal(regexSearch.body.tasks.length, 1);
 
-    const updateRes = await request(app)
+    const overdueRes = await request(app)
+      .get('/api/tasks?overdue=true&sortBy=priority&order=asc')
+      .set('Authorization', `Bearer ${tokenA}`);
+    assert.equal(overdueRes.status, 200);
+    assert.equal(overdueRes.body.tasks.length, 1);
+    assert.equal(overdueRes.body.stats.total, 2);
+
+    const invalidFilter = await request(app)
+      .get('/api/tasks?priority=Critical')
+      .set('Authorization', `Bearer ${tokenA}`);
+    assert.equal(invalidFilter.status, 400);
+
+    // Update validation edge cases
+    const emptyUpdate = await request(app)
       .put(`/api/tasks/${createdId}`)
       .set('Authorization', `Bearer ${tokenA}`)
-      .send({ status: 'Completed', priority: 'Low' });
-    assert.equal(updateRes.status, 200);
-    assert.equal(updateRes.body.task.status, 'Completed');
-    assert.ok(updateRes.body.task.completedAt);
+      .send({});
+    assert.equal(emptyUpdate.status, 400);
 
-    const delRes = await request(app)
-      .delete(`/api/tasks/${createdId}`)
-      .set('Authorization', `Bearer ${tokenA}`);
-    assert.equal(delRes.status, 200);
+    const emptyCategoryUpdate = await request(app)
+      .put(`/api/tasks/${createdId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ category: '' });
+    assert.equal(emptyCategoryUpdate.status, 400);
 
-    const afterDel = await request(app)
-      .get(`/api/tasks/${createdId}`)
-      .set('Authorization', `Bearer ${tokenA}`);
-    assert.equal(afterDel.status, 404);
+    // completedAt transitions: Pending -> Completed -> Completed (preserved) -> Pending (cleared)
+    const complete1 = await request(app)
+      .put(`/api/tasks/${createdId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ status: 'Completed' });
+    assert.equal(complete1.status, 200);
+    const firstCompletedAt = complete1.body.task.completedAt;
+    assert.ok(firstCompletedAt);
+
+    const complete2 = await request(app)
+      .put(`/api/tasks/${createdId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ status: 'Completed', title: 'Updated Title Only' });
+    assert.equal(complete2.status, 200);
+    assert.equal(complete2.body.task.completedAt, firstCompletedAt);
+
+    const reopen = await request(app)
+      .put(`/api/tasks/${createdId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ status: 'Pending' });
+    assert.equal(reopen.status, 200);
+    assert.equal(reopen.body.task.completedAt, null);
+
+    // Delete & double-delete 404
+    const del1 = await request(app).delete(`/api/tasks/${createdId}`).set('Authorization', `Bearer ${tokenA}`);
+    assert.equal(del1.status, 200);
+
+    const del2 = await request(app).delete(`/api/tasks/${createdId}`).set('Authorization', `Bearer ${tokenA}`);
+    assert.equal(del2.status, 404);
   });
 }
 

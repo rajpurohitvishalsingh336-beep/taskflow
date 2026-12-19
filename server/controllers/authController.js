@@ -2,7 +2,11 @@ import User from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { signToken } from '../utils/token.js';
-import { validateLoginInput, validateRegisterInput } from '../utils/validators.js';
+import {
+  validateLoginInput,
+  validateProfileUpdateInput,
+  validateRegisterInput,
+} from '../utils/validators.js';
 
 export const register = asyncHandler(async (req, res) => {
   const { errors, data } = validateRegisterInput(req.body);
@@ -59,33 +63,26 @@ export const getMe = asyncHandler(async (req, res) => {
 });
 
 export const updateProfile = asyncHandler(async (req, res) => {
-  const { name, currentPassword, newPassword } = req.body || {};
-  const user = await User.findById(req.user._id).select('+passwordHash');
+  const { errors, data } = validateProfileUpdateInput(req.body);
+  if (errors.length > 0) {
+    throw new AppError(errors.map((e) => e.message).join(' '), 400, 'VALIDATION_ERROR', errors);
+  }
 
+  const user = await User.findById(req.user._id).select('+passwordHash');
   if (!user) {
     throw new AppError('User not found.', 404, 'USER_NOT_FOUND');
   }
 
-  if (name !== undefined) {
-    const trimmedName = typeof name === 'string' ? name.trim() : '';
-    if (trimmedName.length < 2 || trimmedName.length > 80) {
-      throw new AppError('Name must be between 2 and 80 characters.', 400, 'VALIDATION_ERROR');
-    }
-    user.name = trimmedName;
+  if (data.name !== undefined) {
+    user.name = data.name;
   }
 
-  if (newPassword !== undefined && newPassword !== '') {
-    if (!currentPassword) {
-      throw new AppError('Current password is required to set a new password.', 400, 'VALIDATION_ERROR');
-    }
-    const matches = await user.comparePassword(currentPassword);
+  if (data.newPassword) {
+    const matches = await user.comparePassword(data.currentPassword);
     if (!matches) {
       throw new AppError('Current password is incorrect.', 401, 'INVALID_CREDENTIALS');
     }
-    if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
-      throw new AppError('New password must be between 6 and 128 characters.', 400, 'VALIDATION_ERROR');
-    }
-    user.passwordHash = await User.hashPassword(newPassword);
+    user.passwordHash = await User.hashPassword(data.newPassword);
   }
 
   await user.save();

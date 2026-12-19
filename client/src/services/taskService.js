@@ -1,10 +1,10 @@
 import api from './api';
 
-export async function fetchTasks(params = {}) {
+export async function fetchTasks(params = {}, config = {}) {
   const cleanParams = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== 'all')
   );
-  const { data } = await api.get('/tasks', { params: cleanParams });
+  const { data } = await api.get('/tasks', { params: cleanParams, ...config });
   return data;
 }
 

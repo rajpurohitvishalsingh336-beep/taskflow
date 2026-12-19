@@ -1,16 +1,29 @@
 import { AppError } from '../utils/AppError.js';
 
 export function notFound(req, _res, next) {
-  next(new AppError(`Route not found: ${req.method} ${req.originalUrl}`, 404, 'NOT_FOUND'));
+  next(new AppError(`Route not found: ${req.method} ${req.path}`, 404, 'NOT_FOUND'));
 }
 
 export function errorHandler(err, _req, res, _next) {
-  let statusCode = err.statusCode || 500;
-  let code = err.code || 'INTERNAL_ERROR';
-  let message = err.message || 'An unexpected server error occurred.';
-  let details = err.details || null;
+  let statusCode = 500;
+  let code = 'INTERNAL_ERROR';
+  let message = 'An unexpected server error occurred.';
+  let details = null;
 
-  if (err.name === 'ValidationError') {
+  if (err instanceof AppError || err.isOperational) {
+    statusCode = err.statusCode || 500;
+    code = err.code || 'APP_ERROR';
+    message = err.message;
+    details = err.details || null;
+  } else if (err.type === 'entity.parse.failed') {
+    statusCode = 400;
+    code = 'INVALID_JSON';
+    message = 'Malformed JSON payload.';
+  } else if (err.type === 'entity.too.large') {
+    statusCode = 413;
+    code = 'PAYLOAD_TOO_LARGE';
+    message = 'Request payload exceeds size limit.';
+  } else if (err.name === 'ValidationError') {
     statusCode = 400;
     code = 'VALIDATION_ERROR';
     details = Object.values(err.errors).map((item) => ({
@@ -21,7 +34,7 @@ export function errorHandler(err, _req, res, _next) {
   } else if (err.name === 'CastError') {
     statusCode = 400;
     code = 'INVALID_ID';
-    message = `Invalid ${err.path}: ${err.value}`;
+    message = `Invalid ${err.path} format.`;
   } else if (err.code === 11000) {
     statusCode = 409;
     code = 'DUPLICATE_KEY';
@@ -42,7 +55,11 @@ export function errorHandler(err, _req, res, _next) {
   ) {
     statusCode = 503;
     code = 'DB_UNAVAILABLE';
-    message = 'Database connection unavailable. Please verify MongoDB is running.';
+    message = 'Service temporarily unavailable. Please try again later.';
+  } else if (Number.isInteger(err.statusCode) && err.statusCode >= 400 && err.statusCode < 500) {
+    statusCode = err.statusCode;
+    code = err.code || 'BAD_REQUEST';
+    message = err.message || 'Invalid request.';
   }
 
   const payload = {

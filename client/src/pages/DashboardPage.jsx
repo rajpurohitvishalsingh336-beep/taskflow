@@ -24,25 +24,36 @@ export default function DashboardPage() {
     order: 'asc',
   });
 
-  const [updatingId, setUpdatingId] = useState(null);
+  const [updatingIds, setUpdatingIds] = useState(() => new Set());
+  const [mutationError, setMutationError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
   const handleStatusChange = async (id, status) => {
-    setUpdatingId(id);
+    setMutationError('');
+    setUpdatingIds((prev) => new Set(prev).add(id));
     try {
       await editTask(id, { status });
+    } catch (err) {
+      setMutationError(err.message || 'Failed to update task status.');
     } finally {
-      setUpdatingId(null);
+      setUpdatingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
+    setMutationError('');
     setDeleting(true);
     try {
       await removeTask(deleteTarget._id);
       setDeleteTarget(null);
+    } catch (err) {
+      setMutationError(err.message || 'Failed to delete task.');
     } finally {
       setDeleting(false);
     }
@@ -70,9 +81,9 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {error && (
+      {(error || mutationError) && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {error}
+          {mutationError || error}
         </div>
       )}
 
@@ -214,7 +225,7 @@ export default function DashboardPage() {
                   <TaskCard
                     key={task._id}
                     task={task}
-                    updatingId={updatingId}
+                    isUpdating={updatingIds.has(task._id)}
                     onStatusChange={handleStatusChange}
                     onDeleteClick={setDeleteTarget}
                   />
